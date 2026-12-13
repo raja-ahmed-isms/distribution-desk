@@ -1,0 +1,20 @@
+{
+  "name": "distribution-desk-frontend",
+  "private": true,
+  "version": "6.6.4",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview"
+  },
+  "dependencies": {
+    "@tailwindcss/vite": "4.1.13",
+    "@vitejs/plugin-react": "4.7.0",
+    "lucide-react": "0.544.0",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "tailwindcss": "4.1.13",
+    "vite": "6.3.5"
+  }
+}

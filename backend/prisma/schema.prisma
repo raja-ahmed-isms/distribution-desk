@@ -1,0 +1,299 @@
+generator client {
+  provider = "prisma-client-js"
+}
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum UserRole {
+  ADMIN
+  MANAGER
+  STAFF
+}
+enum RecordStatus {
+  ACTIVE
+  INACTIVE
+}
+model User {
+  id String @id @default(cuid())
+  name String
+  email String @unique
+  passwordHash String
+  googleSub String? @unique
+  totpSecretEncrypted String?
+  totpPendingSecretEncrypted String?
+  totpEnabled Boolean @default(false)
+  totpLastUsedStep BigInt?
+  totpRecoveryHashes Json?
+  role UserRole @default(STAFF)
+  isActive Boolean @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  auditLogs AuditLog[]
+  notifications Notification[]
+}
+model Customer {
+  id String @id @default(cuid())
+  code String? @unique
+  name String
+  phone String?
+  email String?
+  address String?
+  openingBalance Decimal @default(0) @db.Decimal(14,2)
+  status RecordStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  invoices Invoice[]
+  payments Payment[]
+}
+model Product {
+  id String @id @default(cuid())
+  code String? @unique
+  name String
+  category String?
+  baseUnit String @default("KG")
+  alternateUnit String?
+  unitMode String @default("BOTH")
+  unitConversion Decimal? @db.Decimal(14,4)
+  purchasePrice Decimal @default(0) @db.Decimal(14,2)
+  salePrice Decimal @default(0) @db.Decimal(14,2)
+  // Separate physical balances. Legacy base-unit fields remain for compatibility.
+  kgStock Decimal @default(0) @db.Decimal(14,3)
+  ctnStock Decimal @default(0) @db.Decimal(14,3)
+  kgPrice Decimal @default(0) @db.Decimal(14,2)
+  ctnPrice Decimal @default(0) @db.Decimal(14,2)
+  kgCost Decimal @default(0) @db.Decimal(14,2)
+  ctnCost Decimal @default(0) @db.Decimal(14,2)
+  minKg Decimal @default(0) @db.Decimal(14,3)
+  minCtn Decimal @default(0) @db.Decimal(14,3)
+  stockQuantity Decimal @default(0) @db.Decimal(14,3)
+  lowStockAt Decimal @default(0) @db.Decimal(14,3)
+  status RecordStatus @default(ACTIVE)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  invoiceItems InvoiceItem[]
+  stockEntries StockEntry[]
+  stockMovements StockMovement[]
+}
+model Invoice {
+  id String @id @default(cuid())
+  number String @unique
+  customerId String
+  customer Customer @relation(fields:[customerId], references:[id])
+  invoiceDate DateTime @default(now())
+  subtotal Decimal @db.Decimal(14,2)
+  discount Decimal @default(0) @db.Decimal(14,2)
+  total Decimal @db.Decimal(14,2)
+  paid Decimal @default(0) @db.Decimal(14,2)
+  status String @default("UNPAID")
+  notes String?
+  createdById String?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  voidedAt DateTime?
+  voidedById String?
+  voidReason String?
+  items InvoiceItem[]
+  payments Payment[]
+  @@index([voidedAt])
+}
+model InvoiceItem {
+  id String @id @default(cuid())
+  invoiceId String
+  invoice Invoice @relation(fields:[invoiceId], references:[id], onDelete:Cascade)
+  productId String
+  product Product @relation(fields:[productId], references:[id])
+  quantity Decimal @db.Decimal(14,3)
+  unit String
+  unitPrice Decimal @db.Decimal(14,2)
+  lineTotal Decimal @db.Decimal(14,2)
+}
+model StockEntry {
+  id String @id @default(cuid())
+  reference String @unique
+  productId String
+  product Product @relation(fields:[productId], references:[id])
+  entryDate DateTime @default(now())
+  quantity Decimal @db.Decimal(14,3)
+  unit String
+  unitCost Decimal @db.Decimal(14,2)
+  supplier String?
+  notes String?
+  createdAt DateTime @default(now())
+  voidedAt DateTime?
+  voidedById String?
+  voidReason String?
+  @@index([voidedAt])
+}
+model StockMovement {
+  id String @id @default(cuid())
+  productId String
+  product Product @relation(fields:[productId], references:[id])
+  movementType String
+  reference String
+  quantity Decimal @db.Decimal(14,3)
+  baseQuantity Decimal @db.Decimal(14,3)
+  unit String
+  unitCost Decimal @default(0) @db.Decimal(14,2)
+  notes String?
+  movementDate DateTime @default(now())
+  createdById String?
+  createdAt DateTime @default(now())
+  @@index([productId, movementDate])
+  @@index([reference])
+}
+
+model Payment {
+  id String @id @default(cuid())
+  reference String @unique
+  customerId String?
+  customer Customer? @relation(fields:[customerId], references:[id])
+  partyName String?
+  invoiceId String?
+  invoice Invoice? @relation(fields:[invoiceId], references:[id])
+  paymentDate DateTime @default(now())
+  direction String
+  method String @default("CASH")
+  amount Decimal @db.Decimal(14,2)
+  referenceNote String?
+  createdAt DateTime @default(now())
+  voidedAt DateTime?
+  voidedById String?
+  voidReason String?
+  @@index([voidedAt])
+}
+model Expense {
+  id String @id @default(cuid())
+  reference String @unique
+  expenseDate DateTime @default(now())
+  category String
+  description String
+  amount Decimal @db.Decimal(14,2)
+  method String @default("CASH")
+  receiptUrl String?
+  createdAt DateTime @default(now())
+  voidedAt DateTime?
+  voidedById String?
+  voidReason String?
+  @@index([voidedAt])
+}
+model LedgerEntry {
+  id String @id @default(cuid())
+  entryDate DateTime @default(now())
+  accountType String
+  reference String?
+  description String
+  partyName String?
+  debit Decimal @default(0) @db.Decimal(14,2)
+  credit Decimal @default(0) @db.Decimal(14,2)
+  createdById String?
+  createdAt DateTime @default(now())
+}
+model SalesTarget {
+  id String @id @default(cuid())
+  label String
+  periodStart DateTime
+  periodEnd DateTime
+  targetAmount Decimal @db.Decimal(14,2)
+  createdAt DateTime @default(now())
+}
+model AppSetting {
+  key String @id
+  value Json
+  updatedAt DateTime @updatedAt
+}
+model AuditLog {
+  id String @id @default(cuid())
+  userId String?
+  user User? @relation(fields:[userId], references:[id], onDelete:SetNull)
+  action String
+  entity String
+  entityId String?
+  details Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+}
+
+// Preserved for safe recovery/import of data written by the earlier V6.6 UI bridge.
+// New business workflows write to the normalized models above.
+model LegacyStorageEntry {
+  key String @id
+  value String @db.Text
+  updatedById String?
+  updatedAt DateTime @updatedAt
+  @@index([updatedAt])
+}
+
+
+model MonthClose {
+  id String @id @default(cuid())
+  monthKey String @unique
+  periodStart DateTime
+  periodEnd DateTime
+  status String @default("CLOSED")
+  snapshot Json
+  closedById String
+  closedAt DateTime @default(now())
+  reopenedById String?
+  reopenedAt DateTime?
+  reopenReason String?
+  @@index([status, periodStart, periodEnd])
+}
+
+model ReturnAdjustment {
+  id String @id @default(cuid())
+  reference String @unique
+  adjustmentType String
+  adjustmentDate DateTime @default(now())
+  customerId String?
+  customerName String?
+  productId String?
+  productName String?
+  quantity Decimal @default(0) @db.Decimal(14,3)
+  unit String?
+  amount Decimal @default(0) @db.Decimal(14,2)
+  reason String
+  notes String?
+  createdById String
+  voidedAt DateTime?
+  voidedById String?
+  voidReason String?
+  createdAt DateTime @default(now())
+  @@index([adjustmentDate, adjustmentType])
+  @@index([voidedAt])
+}
+
+
+model Notification {
+  id String @id @default(cuid())
+  userId String
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+  eventKey String
+  type String
+  title String
+  message String
+  href String?
+  createdAt DateTime @default(now())
+  readAt DateTime?
+  @@unique([userId, eventKey])
+  @@index([userId, createdAt])
+  @@index([userId, readAt])
+}
+
+
+model BankStatementLine {
+  id String @id @default(cuid())
+  statementDate DateTime
+  description String
+  reference String?
+  moneyIn Decimal @default(0) @db.Decimal(14,2)
+  moneyOut Decimal @default(0) @db.Decimal(14,2)
+  externalKey String @unique
+  matchedLedgerEntryId String? @unique
+  matchedAt DateTime?
+  matchedById String?
+  createdAt DateTime @default(now())
+  @@index([statementDate])
+  @@index([matchedAt])
+}
