@@ -14,15 +14,15 @@ export default class PostgresRateLimitStore {
   }
 
   storageKey(key) {
-    return createHash('sha256').update(\`\${this.prefix}:\${key}\`).digest('hex');
+    return createHash('sha256').update(`${this.prefix}:${key}`).digest('hex');
   }
 
   async increment(key) {
     const storageKey = this.storageKey(key);
     const nextReset = new Date(Date.now() + this.windowMs);
-    const rows = await prisma.$queryRaw\`
+    const rows = await prisma.$queryRaw`
       INSERT INTO "RateLimitEntry" ("key", "hits", "resetAt")
-      VALUES (\${storageKey}, 1, \${nextReset})
+      VALUES (${storageKey}, 1, ${nextReset})
       ON CONFLICT ("key") DO UPDATE SET
         "hits" = CASE
           WHEN "RateLimitEntry"."resetAt" <= NOW() THEN 1
@@ -33,22 +33,22 @@ export default class PostgresRateLimitStore {
           ELSE "RateLimitEntry"."resetAt"
         END
       RETURNING "hits", "resetAt"
-    \`;
+    `;
     const row = rows[0];
     return { totalHits: Number(row.hits), resetTime: new Date(row.resetAt) };
   }
 
   async decrement(key) {
-    await prisma.$executeRaw\`
+    await prisma.$executeRaw`
       UPDATE "RateLimitEntry"
       SET "hits" = GREATEST("hits" - 1, 0)
-      WHERE "key" = \${this.storageKey(key)}
-    \`;
+      WHERE "key" = ${this.storageKey(key)}
+    `;
   }
 
   async resetKey(key) {
-    await prisma.$executeRaw\`
-      DELETE FROM "RateLimitEntry" WHERE "key" = \${this.storageKey(key)}
-    \`;
+    await prisma.$executeRaw`
+      DELETE FROM "RateLimitEntry" WHERE "key" = ${this.storageKey(key)}
+    `;
   }
 }
