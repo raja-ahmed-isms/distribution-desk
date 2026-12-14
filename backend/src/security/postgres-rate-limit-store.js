@@ -21,6 +21,10 @@ export default class PostgresRateLimitStore {
     const storageKey = this.storageKey(key);
     const nextReset = new Date(Date.now() + this.windowMs);
     const rows = await prisma.$queryRaw`
+      WITH expired AS (
+        DELETE FROM "RateLimitEntry"
+        WHERE "resetAt" < NOW() - INTERVAL '1 day'
+      )
       INSERT INTO "RateLimitEntry" ("key", "hits", "resetAt")
       VALUES (${storageKey}, 1, ${nextReset})
       ON CONFLICT ("key") DO UPDATE SET
