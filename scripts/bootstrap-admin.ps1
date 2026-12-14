@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [Parameter()]
-    [string]$BaseUrl = "https://distribution-desk.netlify.app"
+    [string]$BaseUrl
+)
 )
 
 $ErrorActionPreference = "Stop"
@@ -18,6 +19,10 @@ function ConvertFrom-SecurePrompt {
         [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($pointer)
         $secureValue.Dispose()
     }
+}
+
+if ([string]::IsNullOrWhiteSpace($BaseUrl)) {
+    $BaseUrl = Read-Host "Enter your deployed site URL (for example, your Netlify site address)"
 }
 
 $BaseUrl = $BaseUrl.TrimEnd("/")
