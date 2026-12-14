@@ -118,12 +118,20 @@ router.get('/me',requireAuth,async(req,res,next)=>{try{
 }catch(e){next(e);}});
 router.post('/logout',(req,res,next)=>{const userId=req.session?.user?.id||null;req.session.destroy(err=>{if(err)return next(err);res.clearCookie(process.env.NODE_ENV==='production'?'__Host-dd.sid':'dd.sid',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/'});audit(prisma,{...req,session:{user:{id:userId}}},'LOGOUT','User',userId);res.status(204).end();});});
 router.post('/bootstrap',async(req,res,next)=>{try{
-  const configuredSecret=process.env.BOOTSTRAP_SECRET;if(!configuredSecret||!equalSecret(req.get('X-Bootstrap-Secret'),configuredSecret))return res.status(404).json({error:'Not found'});
-  if(await prisma.user.count()>0)return res.status(403).json({error:'Initial administrator already exists'});
+  const configuredSecret=process.env.BOOTSTRAP_SECRET;
+  if(typeof configuredSecret!=='string'||Buffer.byteLength(configuredSecret)<32||!equalSecret(req.get('X-Bootstrap-Secret'),configuredSecret))return res.status(404).json({error:'Not found'});
   const body=z.object({name:z.string().trim().min(2).max(100),email:z.string().email().max(254),password:z.string().min(14).max(128)}).strict().parse(req.body);
-  const user=await prisma.user.create({data:{name:body.name,email:body.email.trim().toLowerCase(),passwordHash:await argon2.hash(body.password,passwordOptions),role:'ADMIN'}});
+  const passwordHash=await argon2.hash(body.password,passwordOptions);
+  // Serialize first-admin creation across serverless instances. The transaction-scoped
+  // PostgreSQL advisory lock prevents two simultaneous requests from both seeing zero users.
+  const user=await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(684201267)`;
+    if(await tx.user.count()>0)return null;
+    return tx.user.create({data:{name:body.name,email:body.email.trim().toLowerCase(),passwordHash,role:'ADMIN'}});
+  });
+  if(!user)return res.status(403).json({error:'Initial administrator already exists'});
   await beginMfa(req,user,'password');res.status(201).json({mfaRequired:true,setupRequired:true,csrfToken:req.csrfToken()});
-}catch(e){if(e.name==='ZodError')return res.status(400).json({error:'Provide a name, valid email, and password of at least 14 characters'});next(e);}});
+}catch(e){if(e.name==='ZodError')return res.status(400).json({error:'Provide a name, valid email, and password of at least 14 characters'});if(e.code==='P2002')return res.status(409).json({error:'A user with this email already exists'});next(e);}});
 router.post('/users',requireAuth,requireRole('ADMIN'),async(req,res,next)=>{try{
   const d=z.object({name:z.string().trim().min(2).max(100),email:z.string().email().max(254),password:z.string().min(14).max(128),role:z.enum(['ADMIN','MANAGER','STAFF'])}).strict().parse(req.body);
   const user=await prisma.user.create({data:{name:d.name,email:d.email.trim().toLowerCase(),passwordHash:await argon2.hash(d.password,passwordOptions),role:d.role}});
