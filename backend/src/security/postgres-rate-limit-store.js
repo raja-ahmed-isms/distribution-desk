@@ -24,6 +24,7 @@ export default class PostgresRateLimitStore {
       WITH expired AS (
         DELETE FROM "RateLimitEntry"
         WHERE "resetAt" < NOW() - INTERVAL '1 day'
+        RETURNING 1
       )
       INSERT INTO "RateLimitEntry" ("key", "hits", "resetAt")
       VALUES (${storageKey}, 1, ${nextReset})
