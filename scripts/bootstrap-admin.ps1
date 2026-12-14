@@ -3,7 +3,7 @@ param(
     [Parameter()]
     [string]$BaseUrl
 )
-)
+
 
 $ErrorActionPreference = "Stop"
 
