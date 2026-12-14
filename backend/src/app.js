@@ -8,6 +8,7 @@ import pg from 'pg';
 import cookieParser from 'cookie-parser';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import rateLimit from 'express-rate-limit';
+import PostgresRateLimitStore from './security/postgres-rate-limit-store.js';
 import authRoutes from './routes/auth.js';
 import dataRoutes from './routes/data.js';
 
@@ -85,7 +86,7 @@ function csrfProtection(req,res,next) {
 app.get('/api/health', (_req, res) => res.status(200).json({ ok: true, service: 'distribution-desk-api' }));
 app.use('/api', csrfProtection);
 app.use('/api/auth', authRoutes);
-app.use('/api/data', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false }), dataRoutes);
+app.use('/api/data', rateLimit({ windowMs: 60 * 1000, limit: 120, standardHeaders: 'draft-7', legacyHeaders: false, store: new PostgresRateLimitStore('data') }), dataRoutes);
 app.use((req, res) => res.status(404).json({ error: 'Not found' }));
 app.use((err, req, res, next) => {
   if (res.headersSent) return next(err);
