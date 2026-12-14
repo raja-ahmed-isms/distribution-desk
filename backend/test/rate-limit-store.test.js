@@ -25,3 +25,12 @@ test('shared rate limit storage has an indexed expiry timestamp', () => {
   assert.match(migration, /"resetAt" TIMESTAMPTZ NOT NULL/);
   assert.match(migration, /RateLimitEntry_resetAt_idx/);
 });
+
+test('rate limit store prunes old rows without changing active windows', () => {
+  const store = readFileSync(join(root, 'src/security/postgres-rate-limit-store.js'), 'utf8');
+  assert.match(store, /WITH expired AS/);
+  assert.match(store, /"resetAt" < NOW\(\) - INTERVAL '1 day'/);
+  assert.match(store, /RETURNING 1/);
+  assert.match(store, /ON CONFLICT \("key"\) DO UPDATE/);
+  assert.match(store, /"resetAt" <= NOW\(\)/);
+});
