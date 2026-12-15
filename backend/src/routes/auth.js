@@ -34,7 +34,7 @@ async function pendingUser(req) {
   return prisma.user.findUnique({where:{id:req.session.mfaPendingUserId}});
 }
 router.get('/branding',async(req,res,next)=>{try{const keys=['companyName','appName','loginTitle','loginSubtitle','logoImage'];const rows=await prisma.appSetting.findMany({where:{key:{in:keys}}});res.setHeader('Cache-Control','no-store');res.json({branding:Object.fromEntries(rows.map(x=>[x.key,x.value]))});}catch(e){next(e)}});
-router.get('/csrf',async(req,res,next)=>{try{const csrfToken=req.csrfToken();await saveSession(req);res.setHeader('Cache-Control','no-store');res.json({csrfToken});}catch(e){next(e);}});
+router.get('/csrf',async(req,res,next)=>{try{const csrfToken=req.csrfToken();await saveSession(req);res.setHeader('Cache-Control','no-store');res.json({csrfToken});}catch(e){console.error('CSRF session save failed:',{name:e?.name,code:e?.code,message:String(e?.message||'').slice(0,300),requestId:req.headers['x-nf-request-id']||req.headers['x-nf-request-id']});next(e);}});
 router.get('/mfa/status',async(req,res,next)=>{try{const user=await pendingUser(req);if(!user?.isActive)return res.json({pending:false});res.setHeader('Cache-Control','no-store');res.json({pending:true,setupRequired:!user.totpEnabled,email:user.email,provider:req.session.mfaProvider||'password'});}catch(e){next(e);}});
 router.post('/login',loginLimiter,async(req,res,next)=>{try{
   const parsed=z.object({email:z.string().email().max(254),password:z.string().min(1).max(256)}).strict().safeParse(req.body);
