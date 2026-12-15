@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import rateLimit from 'express-rate-limit';
+import PostgresRateLimitStore from '../security/postgres-rate-limit-store.js';
 import argon2 from 'argon2';
 import { z } from 'zod';
 import { timingSafeEqual, randomBytes } from 'node:crypto';
@@ -10,9 +11,9 @@ import { requireAuth, requireRole, audit } from '../middleware/auth.js';
 import { createTotpSecret, decryptSecret, encryptSecret, verifyTotp, generateRecoveryCodes, hashRecoveryCode, recoveryCodeIndex } from '../security/mfa.js';
 const router = Router();
 const limitMessage = { error: 'Too many attempts. Wait a while before trying again.' };
-const loginLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage });
-const mfaLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage });
-const googleLimiter = rateLimit({ windowMs: 15*60*1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage });
+const loginLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage, store: new PostgresRateLimitStore('login') });
+const mfaLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage, store: new PostgresRateLimitStore('mfa') });
+const googleLimiter = rateLimit({ windowMs: 15*60*1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage, store: new PostgresRateLimitStore('google') });
 const passwordOptions = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
 const safeUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role });
 const equalSecret = (a,b) => { if(typeof a!=='string'||typeof b!=='string')return false;const aa=Buffer.from(a),bb=Buffer.from(b);return aa.length===bb.length&&timingSafeEqual(aa,bb); };
@@ -33,7 +34,7 @@ async function pendingUser(req) {
   return prisma.user.findUnique({where:{id:req.session.mfaPendingUserId}});
 }
 router.get('/branding',async(req,res,next)=>{try{const keys=['companyName','appName','loginTitle','loginSubtitle','logoImage'];const rows=await prisma.appSetting.findMany({where:{key:{in:keys}}});res.setHeader('Cache-Control','no-store');res.json({branding:Object.fromEntries(rows.map(x=>[x.key,x.value]))});}catch(e){next(e)}});
-router.get('/csrf',(req,res)=>res.json({csrfToken:req.csrfToken()}));
+router.get('/csrf',async(req,res,next)=>{try{const csrfToken=req.csrfToken();await saveSession(req);res.setHeader('Cache-Control','no-store');res.json({csrfToken});}catch(e){console.error('CSRF session save failed:',{name:e?.name,code:e?.code,message:String(e?.message||'').slice(0,300),requestId:req.headers['x-nf-request-id']||req.headers['x-nf-request-id']});next(e);}});
 router.get('/mfa/status',async(req,res,next)=>{try{const user=await pendingUser(req);if(!user?.isActive)return res.json({pending:false});res.setHeader('Cache-Control','no-store');res.json({pending:true,setupRequired:!user.totpEnabled,email:user.email,provider:req.session.mfaProvider||'password'});}catch(e){next(e);}});
 router.post('/login',loginLimiter,async(req,res,next)=>{try{
   const parsed=z.object({email:z.string().email().max(254),password:z.string().min(1).max(256)}).strict().safeParse(req.body);
@@ -118,12 +119,20 @@ router.get('/me',requireAuth,async(req,res,next)=>{try{
 }catch(e){next(e);}});
 router.post('/logout',(req,res,next)=>{const userId=req.session?.user?.id||null;req.session.destroy(err=>{if(err)return next(err);res.clearCookie(process.env.NODE_ENV==='production'?'__Host-dd.sid':'dd.sid',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/'});audit(prisma,{...req,session:{user:{id:userId}}},'LOGOUT','User',userId);res.status(204).end();});});
 router.post('/bootstrap',async(req,res,next)=>{try{
-  const configuredSecret=process.env.BOOTSTRAP_SECRET;if(!configuredSecret||!equalSecret(req.get('X-Bootstrap-Secret'),configuredSecret))return res.status(404).json({error:'Not found'});
-  if(await prisma.user.count()>0)return res.status(403).json({error:'Initial administrator already exists'});
+  const configuredSecret=process.env.BOOTSTRAP_SECRET;
+  if(typeof configuredSecret!=='string'||Buffer.byteLength(configuredSecret)<32||!equalSecret(req.get('X-Bootstrap-Secret'),configuredSecret))return res.status(404).json({error:'Not found'});
   const body=z.object({name:z.string().trim().min(2).max(100),email:z.string().email().max(254),password:z.string().min(14).max(128)}).strict().parse(req.body);
-  const user=await prisma.user.create({data:{name:body.name,email:body.email.trim().toLowerCase(),passwordHash:await argon2.hash(body.password,passwordOptions),role:'ADMIN'}});
+  const passwordHash=await argon2.hash(body.password,passwordOptions);
+  // Serialize first-admin creation across serverless instances. The transaction-scoped
+  // PostgreSQL advisory lock prevents two simultaneous requests from both seeing zero users.
+  const user=await prisma.$transaction(async tx=>{
+    await tx.$queryRaw`SELECT pg_advisory_xact_lock(684201267)`;
+    if(await tx.user.count()>0)return null;
+    return tx.user.create({data:{name:body.name,email:body.email.trim().toLowerCase(),passwordHash,role:'ADMIN'}});
+  });
+  if(!user)return res.status(403).json({error:'Initial administrator already exists'});
   await beginMfa(req,user,'password');res.status(201).json({mfaRequired:true,setupRequired:true,csrfToken:req.csrfToken()});
-}catch(e){if(e.name==='ZodError')return res.status(400).json({error:'Provide a name, valid email, and password of at least 14 characters'});next(e);}});
+}catch(e){if(e.name==='ZodError')return res.status(400).json({error:'Provide a name, valid email, and password of at least 14 characters'});if(e.code==='P2002')return res.status(409).json({error:'A user with this email already exists'});next(e);}});
 router.post('/users',requireAuth,requireRole('ADMIN'),async(req,res,next)=>{try{
   const d=z.object({name:z.string().trim().min(2).max(100),email:z.string().email().max(254),password:z.string().min(14).max(128),role:z.enum(['ADMIN','MANAGER','STAFF'])}).strict().parse(req.body);
   const user=await prisma.user.create({data:{name:d.name,email:d.email.trim().toLowerCase(),passwordHash:await argon2.hash(d.password,passwordOptions),role:d.role}});

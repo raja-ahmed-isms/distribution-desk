@@ -21,7 +21,7 @@ test('normalized database schema includes every core business record and stock m
 });
 
 test('checked-in migrations preserve prior V6.6 schema and add MFA and stock movement fields', () => {
-  assert.deepEqual(migrations, ['20261012000000_initial','20261013000000_legacy_workspace_storage','20261124000000_v66_normalized_workflows','202611290001_separate_kg_ctn_and_safe_voids','202611290002_product_units_expense_receipts','202611290003_month_close_returns_modules','202612020001_repair_missing_v66_schema','202612020002_notification_centre','202612060001_bank_reconciliation']);
+  assert.deepEqual(migrations, ['20261012000000_initial','20261013000000_legacy_workspace_storage','20261124000000_v66_normalized_workflows','202611290001_separate_kg_ctn_and_safe_voids','202611290002_product_units_expense_receipts','202611290003_month_close_returns_modules','202612020001_repair_missing_v66_schema','202612020002_notification_centre','202612060001_bank_reconciliation','202612150001_shared_rate_limits']);
   assert.match(migrationSql, /CREATE TABLE "Invoice"/);
   assert.match(migrationSql, /CREATE TABLE "LedgerEntry"/);
   assert.match(migrationSql, /RENAME COLUMN "totpSecretEnc" TO "totpSecretEncrypted"/);
