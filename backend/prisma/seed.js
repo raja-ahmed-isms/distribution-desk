@@ -1,7 +1,7 @@
 import 'dotenv/config';
 import argon2 from 'argon2';
 import { PrismaClient } from '@prisma/client';
-import { randomBytes, timingSafeEqual } from 'node:crypto';
+import { timingSafeEqual } from 'node:crypto';
 
 const prisma = new PrismaClient();
 const passwordOptions = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
@@ -16,10 +16,10 @@ try {
   const email = process.env.BOOTSTRAP_ADMIN_EMAIL?.trim().toLowerCase();
   const password = process.env.BOOTSTRAP_ADMIN_PASSWORD;
   const name = process.env.BOOTSTRAP_ADMIN_NAME?.trim() || 'Administrator';
-  if (!email || !/^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email) || !password || password.length < 14 || password.length > 128) throw new Error('Set a valid admin email and a unique temporary password of 14 to 128 characters.');
+  if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !password || password.length < 14 || password.length > 128) throw new Error('Set a valid admin email and a unique temporary password of 14 to 128 characters.');
   const passwordHash = await argon2.hash(password, passwordOptions);
   await prisma.$transaction(async tx => {
-    await tx.$queryRaw\`WITH lock_result AS MATERIALIZED (SELECT pg_advisory_xact_lock(684201268)) SELECT 1::int AS locked FROM lock_result\`;
+    await tx.$queryRaw`WITH lock_result AS MATERIALIZED (SELECT pg_advisory_xact_lock(684201268)) SELECT 1::int AS locked FROM lock_result`;
     const used = await tx.bootstrapState.findUnique({ where: { id: 'initial-admin' } });
     const users = await tx.user.count();
     if (used || users > 0) throw new Error('Initial administrator seed has already been consumed. No changes were made.');
