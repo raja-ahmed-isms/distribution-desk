@@ -21,6 +21,7 @@ model User {
   name String
   email String @unique
   passwordHash String
+  mustChangePassword Boolean @default(false)
   googleSub String? @unique
   totpSecretEncrypted String?
   totpPendingSecretEncrypted String?
@@ -297,4 +298,11 @@ model BankStatementLine {
   createdAt DateTime @default(now())
   @@index([statementDate])
   @@index([matchedAt])
+}
+
+
+model BootstrapState {
+  id String @id
+  userId String @unique
+  completedAt DateTime @default(now())
 }
