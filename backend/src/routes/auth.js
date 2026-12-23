@@ -27,6 +27,9 @@ async function beginMfa(req,user,provider) {
   req.session.mfaPendingUserId=user.id;
   req.session.mfaProvider=provider;
   req.session.mfaPendingAt=Date.now();
+  // Regeneration clears the old CSRF token. Create its replacement before
+  // saving so the next MFA request can validate it against the stored session.
+  req.csrfToken();
   await saveSession(req);
 }
 async function pendingUser(req) {
