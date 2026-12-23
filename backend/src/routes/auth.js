@@ -151,7 +151,7 @@ router.post('/bootstrap', async (req, res, next) => {
     const user = await prisma.$transaction(async tx => {
       // Return a boolean instead of PostgreSQL's void type so Prisma can decode
       // the result while the transaction-scoped lock remains held.
-      await tx.$queryRaw`SELECT pg_advisory_xact_lock(684201267) IS NULL AS locked`;
+      await tx.$queryRaw`WITH lock_result AS MATERIALIZED (SELECT pg_advisory_xact_lock(684201267)) SELECT 1::int AS locked FROM lock_result`;
 
       if (await tx.user.count() > 0) return null;
 
