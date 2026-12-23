@@ -34,6 +34,7 @@ model User {
   updatedAt DateTime @updatedAt
   auditLogs AuditLog[]
   notifications Notification[]
+  bootstrapState BootstrapState?
 }
 model Customer {
   id String @id @default(cuid())
@@ -304,5 +305,6 @@ model BankStatementLine {
 model BootstrapState {
   id String @id
   userId String @unique
+  user User @relation(fields: [userId], references: [id])
   completedAt DateTime @default(now())
 }
