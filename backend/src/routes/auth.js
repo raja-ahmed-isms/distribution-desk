@@ -15,7 +15,7 @@ const loginLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders
 const mfaLimiter = rateLimit({ windowMs: 15*60*1000, limit: 8, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage, store: new PostgresRateLimitStore('mfa') });
 const googleLimiter = rateLimit({ windowMs: 15*60*1000, limit: 10, standardHeaders: 'draft-7', legacyHeaders: false, message: limitMessage, store: new PostgresRateLimitStore('google') });
 const passwordOptions = { type: argon2.argon2id, memoryCost: 19456, timeCost: 2, parallelism: 1 };
-const safeUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role });
+const safeUser = user => ({ id: user.id, name: user.name, email: user.email, role: user.role, mustChangePassword: Boolean(user.mustChangePassword) });
 const equalSecret = (a,b) => { if(typeof a!=='string'||typeof b!=='string')return false;const aa=Buffer.from(a),bb=Buffer.from(b);return aa.length===bb.length&&timingSafeEqual(aa,bb); };
 const googleReady = () => Boolean(process.env.GOOGLE_CLIENT_ID && process.env.GOOGLE_CLIENT_SECRET && process.env.GOOGLE_CALLBACK_URL);
 const googleClient = () => new OAuth2Client(process.env.GOOGLE_CLIENT_ID, process.env.GOOGLE_CLIENT_SECRET, process.env.GOOGLE_CALLBACK_URL);
@@ -46,7 +46,7 @@ router.post('/login',loginLimiter,async(req,res,next)=>{try{
   const valid=user?.isActive?await argon2.verify(user.passwordHash,parsed.data.password).catch(()=>false):false;
   if(!user||!user.isActive||!valid)return res.status(401).json({error:'Email or password is incorrect'});
   await beginMfa(req,user,'password');
-  return res.json({mfaRequired:true,setupRequired:!user.totpEnabled,csrfToken:req.csrfToken()});
+  return res.json({mfaRequired:true,setupRequired:!user.totpEnabled,mustChangePassword:Boolean(user.mustChangePassword),csrfToken:req.csrfToken()});
 }catch(e){next(e);}});
 router.post('/mfa/setup',async(req,res,next)=>{try{
   const user=await pendingUser(req);if(!user?.isActive)return res.status(401).json({error:'Sign in again to continue'});
@@ -94,6 +94,24 @@ router.post('/mfa/verify',mfaLimiter,async(req,res,next)=>{try{
   });
   res.setHeader('Cache-Control','no-store');return res.json(response);
 }catch(e){next(e);}});
+router.post('/password/change',async(req,res,next)=>{try{
+  const sessionUser=req.session?.user;
+  if(!sessionUser?.id||!req.session.mfaVerifiedAt||!req.session.authenticatedAt||Date.now()-req.session.authenticatedAt>12*60*60*1000)return res.status(401).json({error:'Sign in and complete MFA before changing your password'});
+  const body=z.object({currentPassword:z.string().min(1).max(128),newPassword:z.string().min(14).max(128)}).strict().safeParse(req.body);
+  if(!body.success)return res.status(400).json({error:'Use a new password of at least 14 characters'});
+  if(body.data.currentPassword===body.data.newPassword)return res.status(400).json({error:'Choose a password different from the temporary password'});
+  const user=await prisma.user.findUnique({where:{id:sessionUser.id}});
+  if(!user?.isActive)return res.status(401).json({error:'Account is not active'});
+  const valid=await argon2.verify(user.passwordHash,body.data.currentPassword).catch(()=>false);
+  if(!valid)return res.status(401).json({error:'Current password is incorrect'});
+  const passwordHash=await argon2.hash(body.data.newPassword,passwordOptions);
+  const changed=await prisma.user.updateMany({where:{id:user.id,passwordHash:user.passwordHash,mustChangePassword:true},data:{passwordHash,mustChangePassword:false}});
+  if(changed.count!==1)return res.status(409).json({error:'Password state changed. Sign in again.'});
+  const fresh=await prisma.user.findUnique({where:{id:user.id}});
+  req.session.user=safeUser(fresh);await saveSession(req);
+  await audit(prisma,req,'CHANGE_INITIAL_PASSWORD','User',user.id);
+  res.setHeader('Cache-Control','no-store');return res.json({user:safeUser(fresh),message:'Password changed successfully'});
+}catch(e){next(e);}});
 router.get('/google',googleLimiter,async(req,res,next)=>{try{
   if(!googleReady())return res.status(503).send('Google sign-in is not configured. Set GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, and GOOGLE_CALLBACK_URL in backend/.env.');
   const state=randomBytes(32).toString('base64url');req.session.googleOAuthState=state;await saveSession(req);
@@ -116,9 +134,9 @@ router.get('/google/callback',async(req,res,next)=>{try{
   await beginMfa(req,user,'google');res.redirect(`${frontendOrigin()}/?auth=mfa-required`);
 }catch(e){next(e);}});
 router.get('/me',requireAuth,async(req,res,next)=>{try{
-  const user=await prisma.user.findUnique({where:{id:req.session.user.id},select:{id:true,name:true,email:true,role:true,isActive:true,totpEnabled:true}});
+  const user=await prisma.user.findUnique({where:{id:req.session.user.id},select:{id:true,name:true,email:true,role:true,isActive:true,totpEnabled:true,mustChangePassword:true}});
   if(!user?.isActive||!user.totpEnabled||!req.session.mfaVerifiedAt)return req.session.destroy(()=>res.status(401).json({error:'Session is no longer valid'}));
-  req.session.user=safeUser(user);res.setHeader('Cache-Control','no-store');res.json({user:req.session.user,mfaEnabled:true});
+  req.session.user=safeUser(user);res.setHeader('Cache-Control','no-store');res.json({user:req.session.user,mfaEnabled:true,mustChangePassword:user.mustChangePassword});
 }catch(e){next(e);}});
 router.post('/logout',(req,res,next)=>{const userId=req.session?.user?.id||null;req.session.destroy(err=>{if(err)return next(err);res.clearCookie(process.env.NODE_ENV==='production'?'__Host-dd.sid':'dd.sid',{httpOnly:true,secure:process.env.NODE_ENV==='production',sameSite:'lax',path:'/'});audit(prisma,{...req,session:{user:{id:userId}}},'LOGOUT','User',userId);res.status(204).end();});});
 router.post('/bootstrap', async (req, res, next) => {
@@ -160,6 +178,7 @@ router.post('/bootstrap', async (req, res, next) => {
 
       return tx.user.create({
         data: {
+          mustChangePassword: true,
           name: parsed.data.name,
           email: parsed.data.email.trim().toLowerCase(),
           passwordHash,
