@@ -14,7 +14,7 @@ export async function requireAuth(req, res, next) {
       req.session.destroy(() => {});
       return res.status(401).json({ error: 'Session is no longer valid' });
     }
-    if (user.mustChangePassword) return res.status(403).json({ error: 'Change your temporary password before continuing', code: 'PASSWORD_CHANGE_REQUIRED' });
+    if (user.mustChangePassword && req.path !== '/me') return res.status(403).json({ error: 'Change your temporary password before continuing', code: 'PASSWORD_CHANGE_REQUIRED' });
     // Check role and account state against the database on each protected request.
     req.session.user = { id: user.id, name: user.name, email: user.email, role: user.role };
     next();
