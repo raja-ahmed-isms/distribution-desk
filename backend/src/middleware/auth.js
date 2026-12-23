@@ -9,11 +9,12 @@ export async function requireAuth(req, res, next) {
       if (req.session) req.session.destroy(() => {});
       return res.status(401).json({ error: 'Session expired. Sign in again.' });
     }
-    const user = await prisma.user.findUnique({ where: { id: sessionUser.id }, select: { id: true, name: true, email: true, role: true, isActive: true, totpEnabled: true } });
+    const user = await prisma.user.findUnique({ where: { id: sessionUser.id }, select: { id: true, name: true, email: true, role: true, isActive: true, totpEnabled: true, mustChangePassword: true } });
     if (!user?.isActive || !user.totpEnabled || !req.session.mfaVerifiedAt) {
       req.session.destroy(() => {});
       return res.status(401).json({ error: 'Session is no longer valid' });
     }
+    if (user.mustChangePassword) return res.status(403).json({ error: 'Change your temporary password before continuing', code: 'PASSWORD_CHANGE_REQUIRED' });
     // Check role and account state against the database on each protected request.
     req.session.user = { id: user.id, name: user.name, email: user.email, role: user.role };
     next();
